@@ -189,7 +189,19 @@ class ApiQueryExtracts extends ApiQueryBase {
 		}
 
 		$introOnly = $this->params['intro'];
-		$text = $this->getFromCache( $page, $introOnly );
+
+		// WikiRights override: try to get the cargo synopsis first, and only if that's empty,
+		// then get the intro
+		if ( $introOnly ) {
+			// @todo this should be cached as well
+			$text = $this->getDescriptionFromCargo( $title );
+		} else {
+			$text = false;
+		}
+
+		if ( $text === false ) {
+			$text = $this->getFromCache( $page, $introOnly );
+		}
 		// if we need just first section, try retrieving full page and getting first section out of it
 		if ( $text === false && $introOnly ) {
 			$text = $this->getFromCache( $page, false );
@@ -404,6 +416,66 @@ class ApiQueryExtracts extends ApiQueryBase {
 	 */
 	public function getHelpUrls() {
 		return 'https://www.mediawiki.org/wiki/Special:MyLanguage/Extension:TextExtracts#API';
+	}
+
+	/**
+	 * Get description from Cargo page_synopsis table
+	 *
+	 * @param PageIdentity $title
+	 * @return string|false
+	 */
+	private function getDescriptionFromCargo( PageIdentity $title ) {
+		if ( !class_exists( 'CargoSQLQuery' ) ) {
+			return false;
+		}
+
+		$queryResults = $this->getDataFromCargo( 'excerpt', $title );
+
+		$formattedData = null;
+		foreach ( $queryResults as $row ) {
+			if ( $row ) {
+				$textFromRow = $row['excerpt'];
+				$parser = MediaWikiServices::getInstance()->getParser();
+				$parserOutput = $parser->parse(
+					$textFromRow,
+					$this->wikiPageFactory->newFromTitle( $title )->getTitle(),
+					ParserOptions::newFromAnon()
+				);
+				$text = html_entity_decode( $parserOutput->getText( [ 'unwrap' => true ] ) );
+				$formattedData = strip_tags( $text );
+				break;
+			}
+		}
+
+		return $formattedData ? $formattedData . '...' : false;
+	}
+
+	/**
+	 * Query Cargo table for page synopsis
+	 *
+	 * @param string $fieldName
+	 * @param PageIdentity $title
+	 * @return array
+	 */
+	private function getDataFromCargo( $fieldName, PageIdentity $title ) {
+		$dbr = MediaWikiServices::getInstance()->getDBLoadBalancer()->getConnection( DB_REPLICA );
+		$titleText = $title->getDBkey();
+		$titleTextQuoted = $dbr->addQuotes( str_replace( '_', ' ', $titleText ) );
+
+		$sqlQuery = \CargoSQLQuery::newFromValues(
+			'page_synopsis',
+			$fieldName,
+			"page_synopsis._pageName={$titleTextQuoted}",
+			'', '', '', '', '', ''
+		);
+
+		try {
+			$queryResults = $sqlQuery->run();
+		} catch ( \Exception $e ) {
+			$queryResults = [];
+		}
+
+		return $queryResults;
 	}
 
 }
