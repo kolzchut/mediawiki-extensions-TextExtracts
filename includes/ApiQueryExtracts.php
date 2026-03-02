@@ -193,8 +193,13 @@ class ApiQueryExtracts extends ApiQueryBase {
 		// WikiRights override: try to get the cargo synopsis first, and only if that's empty,
 		// then get the intro
 		if ( $introOnly ) {
-			// @todo this should be cached as well
-			$text = $this->getDescriptionFromCargo( $page );
+			$text = $this->getFromCache( $page, $introOnly );
+			if ( $text === false ) {
+				$text = $this->getDescriptionFromCargo( $page );
+				if ( $text !== false ) {
+					$this->setCache( $page, $text );
+				}
+			}
 		} else {
 			$text = false;
 		}
