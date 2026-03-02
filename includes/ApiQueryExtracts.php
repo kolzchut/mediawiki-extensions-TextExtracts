@@ -194,7 +194,7 @@ class ApiQueryExtracts extends ApiQueryBase {
 		// then get the intro
 		if ( $introOnly ) {
 			// @todo this should be cached as well
-			$text = $this->getDescriptionFromCargo( $title );
+			$text = $this->getDescriptionFromCargo( $page );
 		} else {
 			$text = false;
 		}
@@ -421,33 +421,35 @@ class ApiQueryExtracts extends ApiQueryBase {
 	/**
 	 * Get description from Cargo page_synopsis table
 	 *
-	 * @param PageIdentity $title
+	 * @param WikiPage $page
 	 * @return string|false
 	 */
-	private function getDescriptionFromCargo( PageIdentity $title ) {
+	private function getDescriptionFromCargo( WikiPage $page ) {
 		if ( !class_exists( 'CargoSQLQuery' ) ) {
 			return false;
 		}
 
-		$queryResults = $this->getDataFromCargo( 'excerpt', $title );
+		$queryResults = $this->getDataFromCargo( 'excerpt', $page );
 
-		$formattedData = null;
+		$text = null;
 		foreach ( $queryResults as $row ) {
 			if ( $row ) {
-				$textFromRow = $row['excerpt'];
+				$text = html_entity_decode( $row['excerpt'] );
+				// Strip markers may still be present (e.g. from <nowiki> stored in Cargo).
+				// Kill them before stripping HTML tags.
+				$stripState = new \MediaWiki\Parser\StripState();
+				$text = $stripState->killMarkers( $text );
+				// The stored value is wikitext (some templates may emit HTML directly).
+				// Parse it first to convert wikitext to HTML.
 				$parser = MediaWikiServices::getInstance()->getParser();
-				$parserOutput = $parser->parse(
-					$textFromRow,
-					$this->wikiPageFactory->newFromTitle( $title )->getTitle(),
-					ParserOptions::newFromAnon()
-				);
-				$text = html_entity_decode( $parserOutput->getText( [ 'unwrap' => true ] ) );
-				$formattedData = strip_tags( $text );
+				$parser->startExternalParse( $page->getTitle(), ParserOptions::newFromAnon(), \Parser::OT_HTML );
+				$text = $parser->recursiveTagParseFully( $text );
+				$text = trim( strip_tags( $text ) );
 				break;
 			}
 		}
 
-		return $formattedData ? $formattedData . '...' : false;
+		return $text ? $text . '...' : false;
 	}
 
 	/**
